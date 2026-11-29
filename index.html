@@ -144,6 +144,14 @@
             letter-spacing: 0.04em;
         }
 
+        .account-stat-card {
+            background: linear-gradient(135deg, rgba(251, 191, 36, 0.14), rgba(120, 53, 15, 0.22));
+            border: 1px solid rgba(251, 191, 36, 0.35);
+            border-radius: 1rem;
+            padding: 0.95rem 1.05rem;
+            box-shadow: 0 10px 30px -15px rgba(245, 158, 11, 0.35);
+        }
+
         .stat-card {
             background: rgba(10, 9, 24, 0.55);
             border: 1px solid rgba(148, 130, 255, 0.12);
@@ -437,7 +445,7 @@
 
     <!-- MODAL DE LISTA DE AMIGOS -->
     <div id="friends-list-modal" class="fixed inset-0 backdrop-blur-md z-50 flex items-center justify-center p-4 hidden">
-        <div class="modal-card rounded-3xl w-full max-w-md max-h-[85vh] overflow-y-auto p-6 space-y-5">
+        <div class="modal-card rounded-3xl w-full max-w-md max-h-[88vh] overflow-y-auto p-6 space-y-5">
             <div class="flex justify-between items-center border-b border-indigo-400/15 pb-4">
                 <h3 class="font-display font-bold text-lg text-amber-300 flex items-center gap-2.5 tracking-wide">
                     <i class="fa-solid fa-users"></i> Gremio de Amigos
@@ -467,7 +475,7 @@
                     <h4 class="text-xs font-bold uppercase tracking-wider text-slate-400">Tus Aliados (En vivo)</h4>
                     <span class="text-[10px] text-emerald-400 flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span> Tiempo real</span>
                 </div>
-                <div id="friends-list-container" class="space-y-2.5 max-h-64 overflow-y-auto pr-1">
+                <div id="friends-list-container" class="space-y-3 max-h-80 overflow-y-auto pr-1">
                     <!-- Se inyecta con JS -->
                 </div>
             </div>
@@ -540,6 +548,51 @@
 
         let syncTimeout = null;
 
+        function getCategoryStats(catKey) {
+            let totalXp = 0;
+            for (let date in appData.days) {
+                const dayMissions = appData.days[date].completedMissions || [];
+                dayMissions.forEach(mId => {
+                    const mission = appData.missions.find(m => m.id === mId);
+                    if (mission && mission.category === catKey) {
+                        totalXp += mission.xp;
+                    }
+                });
+            }
+
+            const xpPerLevel = 100;
+            let level = Math.floor(totalXp / xpPerLevel) + 1;
+            if (level > 100) level = 100;
+
+            const currentLevelXp = totalXp % xpPerLevel;
+            const progressPercent = level >= 100 ? 100 : (currentLevelXp / xpPerLevel) * 100;
+
+            return { totalXp, level, progressPercent, currentLevelXp };
+        }
+
+        // Cálculo del Nivel de Cuenta (media de XP de todas las categorías, baremo 1-100)
+        function getAccountStats() {
+            const catKeys = Object.keys(appData.categories);
+            if (catKeys.length === 0) {
+                return { avgXp: 0, level: 1, progressPercent: 0, currentLevelXp: 0 };
+            }
+
+            let sumXp = 0;
+            catKeys.forEach(key => {
+                sumXp += getCategoryStats(key).totalXp;
+            });
+
+            const avgXp = Math.floor(sumXp / catKeys.length);
+            const xpPerLevel = 100;
+            let level = Math.floor(avgXp / xpPerLevel) + 1;
+            if (level > 100) level = 100;
+
+            const currentLevelXp = avgXp % xpPerLevel;
+            const progressPercent = level >= 100 ? 100 : (currentLevelXp / xpPerLevel) * 100;
+
+            return { avgXp, level, progressPercent, currentLevelXp };
+        }
+
         async function syncProfileToCloud() {
             try {
                 const publicCategories = [];
@@ -549,15 +602,22 @@
                     publicCategories.push({
                         name: cat.name,
                         icon: cat.icon || "fa-star",
+                        color: cat.color || "from-indigo-500 to-violet-600",
                         textColor: cat.textColor || "text-indigo-400",
                         level: stats.level,
-                        currentLevelXp: stats.currentLevelXp
+                        currentLevelXp: stats.currentLevelXp,
+                        progressPercent: stats.progressPercent
                     });
                 }
+
+                const accountStats = getAccountStats();
 
                 await setDoc(doc(db, "players", appData.userId), {
                     name: appData.name.trim() || "Aventurero Anónimo",
                     avatar: appData.avatar || null,
+                    accountLevel: accountStats.level,
+                    accountXp: accountStats.currentLevelXp,
+                    accountProgressPercent: accountStats.progressPercent,
                     categories: publicCategories,
                     updatedAt: Date.now()
                 });
@@ -583,35 +643,12 @@
             }
         }
 
-        function getCategoryStats(catKey) {
-            let totalXp = 0;
-            for (let date in appData.days) {
-                const dayMissions = appData.days[date].completedMissions || [];
-                dayMissions.forEach(mId => {
-                    const mission = appData.missions.find(m => m.id === mId);
-                    if (mission && mission.category === catKey) {
-                        totalXp += mission.xp;
-                    }
-                });
-            }
-
-            const xpPerLevel = 100;
-            let level = Math.floor(totalXp / xpPerLevel) + 1;
-            if (level > 100) level = 100;
-
-            const currentLevelXp = totalXp % xpPerLevel;
-            const progressPercent = level >= 100 ? 100 : (currentLevelXp / xpPerLevel) * 100;
-
-            return { totalXp, level, progressPercent, currentLevelXp };
-        }
-
         // --- SISTEMA MULTIJUGADOR EN TIEMPO REAL ---
         let pendingFriendId = null;
         const liveFriendsData = {};
         const friendUnsubscribers = {};
 
         function subscribeToFriends() {
-            // Desuscribir amigos eliminados
             for (let fId in friendUnsubscribers) {
                 if (!appData.friendIds.includes(fId)) {
                     friendUnsubscribers[fId]();
@@ -620,14 +657,13 @@
                 }
             }
 
-            // Suscribir amigos nuevos en tiempo real
             appData.friendIds.forEach(fId => {
                 if (!friendUnsubscribers[fId]) {
                     friendUnsubscribers[fId] = onSnapshot(doc(db, "players", fId), (docSnap) => {
                         if (docSnap.exists()) {
                             liveFriendsData[fId] = docSnap.data();
                         } else {
-                            liveFriendsData[fId] = { name: "Jugador no encontrado", avatar: null, categories: [] };
+                            liveFriendsData[fId] = { name: "Jugador no encontrado", avatar: null, accountLevel: 1, accountXp: 0, categories: [] };
                         }
                         renderFriendsList();
                     }, (error) => {
@@ -696,7 +732,6 @@
             window.history.replaceState({}, document.title, window.location.pathname);
         });
 
-        // Copiar código de aventurero
         document.getElementById('copy-id-btn').addEventListener('click', async () => {
             try {
                 await navigator.clipboard.writeText(appData.userId);
@@ -708,7 +743,6 @@
             }
         });
 
-        // Generar Enlace corto de WhatsApp
         document.getElementById('share-profile-btn').addEventListener('click', async () => {
             await syncProfileToCloud();
             const currentUrl = window.location.origin + window.location.pathname;
@@ -719,7 +753,6 @@
             window.open(whatsappUrl, '_blank');
         });
 
-        // Añadir amigo mediante enlace o código manual
         document.getElementById('add-manual-link-btn').addEventListener('click', () => {
             const inputVal = document.getElementById('manual-link-input').value.trim();
             if (!inputVal) return;
@@ -731,16 +764,13 @@
                     const url = new URL(urlMatch ? urlMatch[0] : inputVal);
                     const fParam = new URLSearchParams(url.search).get('friend');
                     if (fParam) extractedId = fParam;
-                } catch (e) {
-                    // Si falla el parseo de URL, se intenta usar el texto tal cual
-                }
+                } catch (e) {}
             }
 
             document.getElementById('manual-link-input').value = '';
             openFriendConfirmModal(extractedId.trim());
         });
 
-        // Renderizar lista de amigos en tiempo real
         function renderFriendsList() {
             const container = document.getElementById('friends-list-container');
             const badge = document.getElementById('friends-count-badge');
@@ -769,27 +799,76 @@
                     ? `<img src="${friend.avatar}" class="w-11 h-11 rounded-xl object-cover border border-indigo-400/30 shrink-0" alt="${friend.name}">`
                     : `<div class="w-11 h-11 rounded-xl bg-gradient-to-tr from-indigo-600 to-violet-600 flex items-center justify-center text-white text-base shrink-0 border border-indigo-400/30"><i class="fa-solid fa-user-shield"></i></div>`;
 
-                let levelsHtml = '';
+                // Barra de Nivel de Cuenta del amigo
+                const accLvl = friend.accountLevel || 1;
+                const accXp = friend.accountXp ?? 0;
+                const accPercent = friend.accountProgressPercent ?? (accLvl >= 100 ? 100 : accXp);
+
+                const accountBarHtml = `
+                    <div class="bg-amber-500/10 border border-amber-400/25 rounded-xl p-2 space-y-1.5">
+                        <div class="flex justify-between items-center text-[11px]">
+                            <span class="font-display font-bold text-amber-200 flex items-center gap-1.5">
+                                <i class="fa-solid fa-crown text-amber-400 text-[10px]"></i> Nivel de Cuenta
+                            </span>
+                            <span class="flex items-center gap-1.5">
+                                <span class="text-[10px] text-amber-300/80">${accXp}/100 XP</span>
+                                <span class="level-badge text-[9px] py-0.5 px-1.5">Nv. ${accLvl}</span>
+                            </span>
+                        </div>
+                        <div class="xp-track w-full h-2 rounded-full overflow-hidden p-[1px] border-amber-400/25">
+                            <div class="xp-fill bg-gradient-to-r from-amber-400 via-yellow-500 to-orange-500 h-full rounded-full transition-all duration-500" style="width: ${accPercent}%"></div>
+                        </div>
+                    </div>
+                `;
+
+                // Barras de Categorías del amigo
+                let categoriesBarsHtml = '';
                 const cats = friend.categories || [];
                 if (cats.length === 0) {
-                    levelsHtml = `<span class="text-[10px] text-slate-500">Sin categorías aún</span>`;
+                    categoriesBarsHtml = `<p class="text-[10px] text-slate-500 text-center py-1">Sin categorías aún</p>`;
                 } else {
                     cats.forEach(c => {
-                        levelsHtml += `<span class="bg-indigo-950/70 text-indigo-200 text-[10px] px-2 py-0.5 rounded-md border border-indigo-500/20 flex items-center gap-1"><i class="fa-solid ${c.icon || 'fa-star'} ${c.textColor || 'text-indigo-400'} text-[9px]"></i> ${c.name}: <strong class="text-amber-300">Nv. ${c.level}</strong></span>`;
+                        const catLvl = c.level || 1;
+                        const catXp = c.currentLevelXp ?? 0;
+                        const catPercent = c.progressPercent ?? (catLvl >= 100 ? 100 : catXp);
+                        const catColor = c.color || "from-indigo-500 to-violet-600";
+
+                        categoriesBarsHtml += `
+                            <div class="space-y-1">
+                                <div class="flex justify-between items-center text-[11px]">
+                                    <span class="text-slate-200 font-medium flex items-center gap-1.5 truncate pr-2">
+                                        <i class="fa-solid ${c.icon || 'fa-star'} ${c.textColor || 'text-indigo-400'} text-[10px]"></i>
+                                        <span class="truncate">${c.name}</span>
+                                    </span>
+                                    <span class="flex items-center gap-1.5 shrink-0">
+                                        <span class="text-[9px] text-slate-400">${catXp}/100 XP</span>
+                                        <span class="bg-indigo-950/80 text-amber-300 font-bold text-[9px] px-1.5 py-0.5 rounded border border-indigo-500/30">Nv. ${catLvl}</span>
+                                    </span>
+                                </div>
+                                <div class="xp-track w-full h-1.5 rounded-full overflow-hidden">
+                                    <div class="xp-fill bg-gradient-to-r ${catColor} h-full rounded-full transition-all duration-500" style="width: ${catPercent}%"></div>
+                                </div>
+                            </div>
+                        `;
                     });
                 }
 
                 container.innerHTML += `
-                    <div class="list-item p-3 rounded-2xl flex items-start gap-3">
-                        ${avatarHtml}
-                        <div class="flex-1 min-w-0 space-y-2">
-                            <div class="flex justify-between items-center gap-2">
-                                <span class="font-display font-bold text-xs text-amber-200 truncate">${friend.name}</span>
-                                <button onclick="removeFriend('${fId}')" class="text-red-400 hover:text-red-300 text-[11px] px-1.5 py-0.5 rounded hover:bg-red-950/40" title="Eliminar amigo"><i class="fa-solid fa-trash"></i></button>
+                    <div class="list-item p-3.5 rounded-2xl space-y-3">
+                        <div class="flex items-center justify-between gap-2.5">
+                            <div class="flex items-center gap-2.5 min-w-0">
+                                ${avatarHtml}
+                                <span class="font-display font-bold text-sm text-amber-200 truncate">${friend.name}</span>
                             </div>
-                            <div class="flex flex-wrap gap-1.5">
-                                ${levelsHtml}
-                            </div>
+                            <button onclick="removeFriend('${fId}')" class="text-red-400 hover:text-red-300 text-xs px-2 py-1 rounded-lg hover:bg-red-950/40 shrink-0" title="Eliminar amigo">
+                                <i class="fa-solid fa-trash"></i>
+                            </button>
+                        </div>
+
+                        ${accountBarHtml}
+
+                        <div class="space-y-2 pt-0.5">
+                            ${categoriesBarsHtml}
                         </div>
                     </div>
                 `;
@@ -802,7 +881,6 @@
             subscribeToFriends();
         };
 
-        // Abrir y cerrar Modal de Amigos
         const friendsListModal = document.getElementById('friends-list-modal');
         document.getElementById('friends-dropdown-btn').addEventListener('click', () => {
             friendsListModal.classList.remove('hidden');
@@ -837,6 +915,26 @@
             const statsContainer = document.getElementById('stats-container');
             statsContainer.innerHTML = '';
 
+            // 1. Nivel de Cuenta (Media de XP de todas las categorías)
+            const accountStats = getAccountStats();
+            statsContainer.innerHTML += `
+                <div class="account-stat-card space-y-2.5">
+                    <div class="flex justify-between items-center text-xs font-medium">
+                        <span class="flex items-center gap-2.5 text-amber-200 text-sm font-display font-bold tracking-wide">
+                            <span class="stat-icon text-amber-400 border-amber-400/30 bg-amber-500/15"><i class="fa-solid fa-crown"></i></span> Nivel de Cuenta
+                        </span>
+                        <span class="flex items-center gap-2 text-amber-200/80">
+                            <span class="text-[11px] font-semibold text-amber-300/80">${accountStats.currentLevelXp}/100 XP</span>
+                            <span class="level-badge">Nv. ${accountStats.level}</span>
+                        </span>
+                    </div>
+                    <div class="xp-track w-full h-3.5 rounded-full overflow-hidden p-0.5 border-amber-400/25">
+                        <div class="xp-fill bg-gradient-to-r from-amber-400 via-yellow-500 to-orange-500 h-full rounded-full transition-all duration-500" style="width: ${accountStats.progressPercent}%"></div>
+                    </div>
+                </div>
+            `;
+
+            // 2. Categorías individuales
             for (let key in appData.categories) {
                 const cat = appData.categories[key];
                 const stats = getCategoryStats(key);
@@ -1084,7 +1182,7 @@
 
         document.getElementById('avatar-name').addEventListener('input', (e) => {
             appData.name = e.target.value;
-            saveData(false); // Espera 800ms tras dejar de escribir para subir a la nube
+            saveData(false);
         });
 
         // Compresión automática de foto de perfil (máx. 150x150 px) para guardar en Firestore
